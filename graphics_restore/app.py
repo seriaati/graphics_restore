@@ -114,18 +114,58 @@ class GraphicsRestoreApp(ZApplication):
             )
         )
 
-    def _find_row_center_y(self, screen: ndarray, row: GraphicsRow) -> int:
-        """动态从左侧标签列识别行中心 y，未命中时回退预设坐标。"""
-        if row.label_keywords:
-            center = self._find_keyword_center(
-                screen,
-                graphics_restore_screen.LABEL_COLUMN,
-                row.label_keywords,
-                percent=0.75,
+    def _scroll_panel(self, clicks: int) -> None:
+        """在右侧设置面板上滚动，正数向下。"""
+        self.ctx.controller.scroll(clicks, graphics_restore_screen.PANEL_SCROLL_POINT)
+        time.sleep(graphics_restore_screen.SCROLL_WAIT)
+
+    @staticmethod
+    def _is_row_disabled(row_cy: int, label_matches: list) -> bool:
+        """行下方出现「此选项不可用」提示即视为该行被其他选项锁定（如开启超分辨率时）。"""
+        for match in label_matches:
+            dy = match.center.y - row_cy
+            if 0 < dy <= graphics_restore_screen.DISABLED_HINT_MAX_DY and any(
+                keyword in match.data for keyword in graphics_restore_screen.DISABLED_HINT_KEYWORDS
+            ):
+                return True
+        return False
+
+    def _locate_row(self, row: GraphicsRow) -> tuple[ndarray, int, bool] | None:
+        """滚动面板直到行标签可见且整个下拉框能落在屏幕内。
+
+        不同显卡的画面页行数不同（光线追踪、超分辨率等行只在支持的显卡上出现），
+        所以不能用固定坐标。返回 (截图, 行中心 y, 是否被锁定)，找不到返回 None。
+        """
+        max_cy = (
+            graphics_restore_screen.DROPDOWN_MAX_Y
+            - graphics_restore_screen.DROPDOWN_OFFSET_Y
+            - graphics_restore_screen.DROPDOWN_ROW_HEIGHT * (len(row.options) - 1)
+        )
+        scrolled_to_top = False
+        for _ in range(graphics_restore_screen.ROW_LOCATE_MAX_TRIES):
+            screen = self.screenshot()
+            matches = self.ctx.ocr_service.get_ocr_result_list(
+                screen, rect=graphics_restore_screen.LABEL_COLUMN, crop_first=True,
             )
-            if center is not None:
-                return int(center.y)
-        return row.row_cy
+            center = self._find_keyword_center(
+                screen, graphics_restore_screen.LABEL_COLUMN, row.label_keywords, percent=0.75,
+            )
+            if center is None:
+                # 先回到顶部再逐步向下找，避免目标行已经滚到上方
+                if not scrolled_to_top:
+                    self._scroll_panel(-graphics_restore_screen.SCROLL_TO_TOP_CLICKS)
+                    scrolled_to_top = True
+                else:
+                    self._scroll_panel(graphics_restore_screen.SCROLL_MAX_CLICKS)
+                continue
+            cy = round(center.y)
+            if graphics_restore_screen.ROW_MIN_CY <= cy <= max_cy:
+                return screen, cy, self._is_row_disabled(cy, matches)
+            target_cy = (graphics_restore_screen.ROW_MIN_CY + max_cy) // 2
+            clicks = round((cy - target_cy) / graphics_restore_screen.SCROLL_PX_PER_CLICK)
+            max_clicks = graphics_restore_screen.SCROLL_MAX_CLICKS
+            self._scroll_panel(max(-max_clicks, min(max_clicks, clicks)))
+        return None
 
     def _read_row_value(self, screen: ndarray, row: GraphicsRow, row_cy: int | None = None) -> str:
         """读一行下拉框的当前值并归一化成规范值，读不到或认不出返回空串。"""
@@ -167,11 +207,16 @@ class GraphicsRestoreApp(ZApplication):
         if not normalized_target or row.option_index(normalized_target) < 0:
             return self.round_fail(status=f'{row.label} 目标值 {target} 不在可选项里')
 
-        screen = self.screenshot()
-        row_cy = self._find_row_center_y(screen, row)
+        located = self._locate_row(row)
+        if located is None:
+            return self.round_retry(status=f'找不到 {row.label} 这一行', wait=0.5)
+        screen, row_cy, disabled = located
         current = self._read_row_value(screen, row, row_cy)
         if current == normalized_target:
             return self.round_success(status=f'{row.label} 已经是 {normalized_target}')
+        if disabled:
+            log.warning(f'{row.label} 被其他画面选项锁定（如超分辨率），保持 {current or "原值"} 不改')
+            return self.round_success(status=f'{row.label} 不可用，跳过')
 
         self._click_point(row.value_point(row_cy), graphics_restore_screen.DROPDOWN_OPEN_WAIT)
         option_point = row.dropdown_point(normalized_target, row_cy)
@@ -181,8 +226,7 @@ class GraphicsRestoreApp(ZApplication):
         self._click_point(graphics_restore_screen.BLANK_POINT, graphics_restore_screen.DROPDOWN_CLOSE_WAIT)
 
         screen = self.screenshot()
-        row_cy_after = self._find_row_center_y(screen, row)
-        after = self._read_row_value(screen, row, row_cy_after)
+        after = self._read_row_value(screen, row, row_cy)
         if after == normalized_target:
             return self.round_success(status=f'{row.label} {current} -> {normalized_target}')
         if after == '':

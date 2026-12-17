@@ -111,7 +111,10 @@ LABEL_COLUMN: Rect = Rect(400, 140, 800, 990)
 
 RENDER_TAB_KEYWORDS: tuple[str, ...] = ('画面', '畫面')
 RENDER_TAB_POINT: Point = Point(206, 206)
-RENDER_PANEL_KEYWORDS: tuple[str, ...] = ('渲染精度', '渲染精細度', '渲染精细度')
+# 开了光线追踪 / 超分辨率的机器上「渲染精度」被挤到首屏以下，所以也认首屏必有的「帧率」「垂直同步」
+RENDER_PANEL_KEYWORDS: tuple[str, ...] = (
+    '渲染精度', '渲染精細度', '渲染精细度', '帧率', '幀率', '垂直同步',
+)
 
 LANGUAGE_TAB_KEYWORDS: tuple[str, ...] = ('语言', '語言')
 LANGUAGE_TAB_POINT: Point = Point(206, 474)
@@ -135,6 +138,20 @@ VALUE_HALF_HEIGHT: int = 26
 DROPDOWN_ITEM_X: int = 1617
 DROPDOWN_OFFSET_Y: int = 76
 DROPDOWN_ROW_HEIGHT: int = 67
+
+# 行定位：滚动右侧面板，直到行标签落在 [ROW_MIN_CY, 下拉最后一项 <= DROPDOWN_MAX_Y] 区间
+PANEL_SCROLL_POINT: Point = Point(1000, 500)
+# 单次大幅滚动实测会被游戏平滑吞掉（20 格只走约 235px），小步滚动约 20px/格且稳定
+SCROLL_PX_PER_CLICK: int = 20
+SCROLL_MAX_CLICKS: int = 6
+SCROLL_TO_TOP_CLICKS: int = 40
+SCROLL_WAIT: float = 1.0
+ROW_MIN_CY: int = 170
+DROPDOWN_MAX_Y: int = 960
+ROW_LOCATE_MAX_TRIES: int = 15
+# 行下方「[超分辨率]选项生效时，此选项不可用」提示相对行中心的距离
+DISABLED_HINT_KEYWORDS: tuple[str, ...] = ('不可用',)
+DISABLED_HINT_MAX_DY: int = 90
 
 # 各步骤的等待时间（秒），按实机响应速度定的
 MENU_WAIT: float = 2.5
